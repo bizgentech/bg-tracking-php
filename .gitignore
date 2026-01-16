@@ -1,0 +1,56 @@
+# Environment and Configuration
+.env
+.env.local
+.env.*.local
+config/config.local.php
+
+# IDE and Editor
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+logs/
+error_log
+
+# Temporary files
+tmp/
+temp/
+cache/
+*.tmp
+
+# Uploads (if any)
+uploads/*
+!uploads/.gitkeep
+
+# Composer
+vendor/
+composer.lock
+
+# Node modules (if using build tools)
+node_modules/
+
+# Build outputs
+dist/
+build/
+
+# Sensitive files
+*.pem
+*.key
+*.crt
+*.p12
+credentials.json
+secrets.json
+
+# Backup files
+*.bak
+*.backup
+*.sql.gz
+
+# Setup script (should be deleted after use)
+setup-passwords.php
