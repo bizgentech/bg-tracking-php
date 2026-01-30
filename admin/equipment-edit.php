@@ -34,6 +34,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         // Sanitize and validate input
         $data['brand'] = trim($_POST['brand'] ?? '');
         $data['model'] = trim($_POST['model'] ?? '');
+        $data['specs'] = trim($_POST['specs'] ?? '');
         $data['serial_number'] = trim($_POST['serial_number'] ?? '');
         $data['end_client_id'] = (int) ($_POST['end_client_id'] ?? 0);
         $data['end_client_user'] = trim($_POST['end_client_user'] ?? '');
@@ -45,6 +46,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $data['status'] = $_POST['status'] ?? 'IN_TRANSIT';
         $data['notes'] = trim($_POST['notes'] ?? '');
         $data['status_note'] = trim($_POST['status_note'] ?? '');
+        $data['order_id'] = !empty($_POST['order_id']) ? (int) $_POST['order_id'] : null;
+        $data['quantity'] = max(1, (int) ($_POST['quantity'] ?? 1));
+        $data['unit_price'] = !empty($_POST['unit_price']) ? (float) $_POST['unit_price'] : 0;
 
         // Validation
         if (empty($data['brand'])) {
@@ -78,6 +82,15 @@ $endClients = getEndClients();
 $statuses = EQUIPMENT_STATUSES;
 $deliverToOptions = DELIVER_TO_OPTIONS;
 $history = getEquipmentHistory($equipmentId);
+$openOrders = getOpenOrders();
+
+// Check if equipment is in a closed order (locked)
+$isInClosedOrder = false;
+$currentOrder = null;
+if (!empty($data['order_id'])) {
+    $currentOrder = getOrderById($data['order_id']);
+    $isInClosedOrder = $currentOrder && $currentOrder['status'] === 'CLOSED';
+}
 ?>
 
 <div class="page-header">
@@ -114,6 +127,12 @@ $history = getEquipmentHistory($equipmentId);
             <form method="POST" action="" data-validate>
                 <?= csrfField() ?>
 
+                <?php if ($isInClosedOrder): ?>
+                <div class="alert alert-info mb-2">
+                    This equipment is part of closed order <strong><?= sanitize($currentOrder['order_number']) ?></strong>. Order fields cannot be modified.
+                </div>
+                <?php endif; ?>
+
                 <!-- Equipment Details -->
                 <div class="form-row">
                     <div class="form-group">
@@ -137,8 +156,19 @@ $history = getEquipmentHistory($equipmentId);
                     </div>
                 </div>
 
-                <div class="form-group">
-                    <label for="serial_number" class="form-label">Serial Number <span class="required">*</span></label>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="specs" class="form-label">Specifications</label>
+                        <input type="text"
+                               id="specs"
+                               name="specs"
+                               class="form-control"
+                               value="<?= sanitize($data['specs'] ?? '') ?>"
+                               placeholder="e.g., i7, 16GB RAM, 512GB SSD">
+                    </div>
+
+                    <div class="form-group">
+                        <label for="serial_number" class="form-label">Serial Number <span class="required">*</span></label>
                     <input type="text"
                            id="serial_number"
                            name="serial_number"
@@ -247,6 +277,58 @@ $history = getEquipmentHistory($equipmentId);
                                class="form-control"
                                placeholder="Optional note for status change">
                         <div class="form-hint">This note will appear in the status history</div>
+                    </div>
+                </div>
+
+                <!-- Order Assignment -->
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="order_id" class="form-label">Assign to Order</label>
+                        <?php if ($isInClosedOrder): ?>
+                        <input type="hidden" name="order_id" value="<?= $data['order_id'] ?>">
+                        <input type="text" class="form-control" value="<?= sanitize($currentOrder['order_number']) ?> (Closed)" disabled>
+                        <?php else: ?>
+                        <select id="order_id" name="order_id" class="form-control">
+                            <option value="">-- No Order (Standalone) --</option>
+                            <?php foreach ($openOrders as $order): ?>
+                            <option value="<?= $order['id'] ?>" <?= ($data['order_id'] ?? '') == $order['id'] ? 'selected' : '' ?>>
+                                <?= sanitize($order['order_number']) ?> - <?= formatDate($order['order_date']) ?>
+                                <?= $order['description'] ? ' - ' . sanitize(substr($order['description'], 0, 30)) : '' ?>
+                            </option>
+                            <?php endforeach; ?>
+                        </select>
+                        <?php endif; ?>
+                    </div>
+                </div>
+
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="quantity" class="form-label">Quantity</label>
+                        <input type="number"
+                               id="quantity"
+                               name="quantity"
+                               class="form-control"
+                               value="<?= (int) ($data['quantity'] ?? 1) ?>"
+                               min="1"
+                               <?= $isInClosedOrder ? 'disabled' : '' ?>>
+                        <?php if ($isInClosedOrder): ?>
+                        <input type="hidden" name="quantity" value="<?= (int) ($data['quantity'] ?? 1) ?>">
+                        <?php endif; ?>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="unit_price" class="form-label">Unit Price ($)</label>
+                        <input type="number"
+                               id="unit_price"
+                               name="unit_price"
+                               class="form-control"
+                               value="<?= isset($data['unit_price']) ? number_format($data['unit_price'], 2, '.', '') : '' ?>"
+                               min="0"
+                               step="0.01"
+                               <?= $isInClosedOrder ? 'disabled' : '' ?>>
+                        <?php if ($isInClosedOrder): ?>
+                        <input type="hidden" name="unit_price" value="<?= number_format($data['unit_price'] ?? 0, 2, '.', '') ?>">
+                        <?php endif; ?>
                     </div>
                 </div>
 

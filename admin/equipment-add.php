@@ -9,9 +9,14 @@ require_once __DIR__ . '/../includes/header.php';
 requireAdmin();
 
 $errors = [];
+
+// Check if coming from an order
+$preselectedOrderId = isset($_GET['order_id']) ? (int) $_GET['order_id'] : null;
+
 $data = [
     'brand' => '',
     'model' => '',
+    'specs' => '',
     'serial_number' => '',
     'end_client_id' => '',
     'end_client_user' => '',
@@ -20,7 +25,10 @@ $data = [
     'estimated_delivery_date' => '',
     'installer_name' => DEFAULT_INSTALLER,
     'status' => 'IN_TRANSIT',
-    'notes' => ''
+    'notes' => '',
+    'order_id' => $preselectedOrderId,
+    'quantity' => 1,
+    'unit_price' => ''
 ];
 
 // Handle form submission
@@ -32,6 +40,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         // Sanitize and validate input
         $data['brand'] = trim($_POST['brand'] ?? '');
         $data['model'] = trim($_POST['model'] ?? '');
+        $data['specs'] = trim($_POST['specs'] ?? '');
         $data['serial_number'] = trim($_POST['serial_number'] ?? '');
         $data['end_client_id'] = (int) ($_POST['end_client_id'] ?? 0);
         $data['end_client_user'] = trim($_POST['end_client_user'] ?? '');
@@ -41,6 +50,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $data['installer_name'] = trim($_POST['installer_name'] ?? DEFAULT_INSTALLER);
         $data['status'] = $_POST['status'] ?? 'IN_TRANSIT';
         $data['notes'] = trim($_POST['notes'] ?? '');
+        $data['order_id'] = !empty($_POST['order_id']) ? (int) $_POST['order_id'] : null;
+        $data['quantity'] = max(1, (int) ($_POST['quantity'] ?? 1));
+        $data['unit_price'] = !empty($_POST['unit_price']) ? (float) $_POST['unit_price'] : 0;
 
         // Validation
         if (empty($data['brand'])) {
@@ -73,6 +85,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $endClients = getEndClients();
 $statuses = EQUIPMENT_STATUSES;
 $deliverToOptions = DELIVER_TO_OPTIONS;
+$openOrders = getOpenOrders();
 ?>
 
 <div class="page-header">
@@ -125,6 +138,18 @@ $deliverToOptions = DELIVER_TO_OPTIONS;
                            value="<?= sanitize($data['model']) ?>"
                            placeholder="e.g., Latitude 5530"
                            required>
+                </div>
+            </div>
+
+            <div class="form-row">
+                <div class="form-group">
+                    <label for="specs" class="form-label">Specifications</label>
+                    <input type="text"
+                           id="specs"
+                           name="specs"
+                           class="form-control"
+                           value="<?= sanitize($data['specs']) ?>"
+                           placeholder="e.g., i7, 16GB RAM, 512GB SSD">
                 </div>
 
                 <div class="form-group">
@@ -204,6 +229,49 @@ $deliverToOptions = DELIVER_TO_OPTIONS;
                            class="form-control"
                            value="<?= sanitize($data['installer_name']) ?>"
                            placeholder="<?= DEFAULT_INSTALLER ?>">
+                </div>
+            </div>
+
+            <!-- Order Assignment -->
+            <div class="form-row">
+                <div class="form-group">
+                    <label for="order_id" class="form-label">Assign to Order</label>
+                    <select id="order_id" name="order_id" class="form-control">
+                        <option value="">-- No Order (Standalone) --</option>
+                        <?php foreach ($openOrders as $order): ?>
+                        <option value="<?= $order['id'] ?>" <?= $data['order_id'] == $order['id'] ? 'selected' : '' ?>>
+                            <?= sanitize($order['order_number']) ?> - <?= formatDate($order['order_date']) ?>
+                            <?= $order['description'] ? ' - ' . sanitize(substr($order['description'], 0, 30)) : '' ?>
+                        </option>
+                        <?php endforeach; ?>
+                    </select>
+                    <div class="form-hint">Optional: Assign equipment to an open order for invoicing</div>
+                </div>
+            </div>
+
+            <div class="form-row" id="pricingFields">
+                <div class="form-group">
+                    <label for="quantity" class="form-label">Quantity</label>
+                    <input type="number"
+                           id="quantity"
+                           name="quantity"
+                           class="form-control"
+                           value="<?= (int) $data['quantity'] ?>"
+                           min="1"
+                           placeholder="1">
+                </div>
+
+                <div class="form-group">
+                    <label for="unit_price" class="form-label">Unit Price ($)</label>
+                    <input type="number"
+                           id="unit_price"
+                           name="unit_price"
+                           class="form-control"
+                           value="<?= $data['unit_price'] ? number_format($data['unit_price'], 2, '.', '') : '' ?>"
+                           min="0"
+                           step="0.01"
+                           placeholder="0.00">
+                    <div class="form-hint">Required if assigned to an order</div>
                 </div>
             </div>
 

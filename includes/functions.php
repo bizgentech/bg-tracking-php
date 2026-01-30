@@ -75,19 +75,29 @@ function getEndClientById(int $id): ?array {
 /**
  * Get all equipment with end client info
  */
-function getAllEquipment(string $orderBy = 'created_at', string $order = 'DESC'): array {
+function getAllEquipment(string $orderBy = 'created_at', string $order = 'DESC', ?string $orderFilter = null): array {
     $pdo = db();
 
     $allowedColumns = ['id', 'brand', 'model', 'serial_number', 'status', 'arrival_date', 'created_at', 'company_name'];
     $orderBy = in_array($orderBy, $allowedColumns) ? $orderBy : 'created_at';
     $order = strtoupper($order) === 'ASC' ? 'ASC' : 'DESC';
 
-    $sql = "SELECT e.*, ec.company_name
+    $sql = "SELECT e.*, ec.company_name, o.order_number
             FROM equipment e
             LEFT JOIN end_clients ec ON e.end_client_id = ec.id
-            ORDER BY e.{$orderBy} {$order}";
+            LEFT JOIN orders o ON e.order_id = o.id";
 
-    $stmt = $pdo->query($sql);
+    $params = [];
+    if ($orderFilter === 'unassigned') {
+        $sql .= " WHERE e.order_id IS NULL";
+    } elseif ($orderFilter === 'in_order') {
+        $sql .= " WHERE e.order_id IS NOT NULL";
+    }
+
+    $sql .= " ORDER BY e.{$orderBy} {$order}";
+
+    $stmt = $pdo->prepare($sql);
+    $stmt->execute($params);
     return $stmt->fetchAll();
 }
 
@@ -130,14 +140,16 @@ function createEquipment(array $data): int {
 
     $stmt = $pdo->prepare("
         INSERT INTO equipment
-        (brand, model, serial_number, end_client_id, end_client_user, deliver_to,
-         arrival_date, estimated_delivery_date, installer_name, status, notes)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        (brand, model, specs, serial_number, end_client_id, end_client_user, deliver_to,
+         arrival_date, estimated_delivery_date, installer_name, status, notes,
+         order_id, quantity, unit_price)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ");
 
     $stmt->execute([
         $data['brand'],
         $data['model'],
+        $data['specs'] ?? '',
         $data['serial_number'],
         $data['end_client_id'] ?: null,
         $data['end_client_user'],
@@ -146,13 +158,21 @@ function createEquipment(array $data): int {
         $data['estimated_delivery_date'] ?: null,
         $data['installer_name'] ?: DEFAULT_INSTALLER,
         $data['status'],
-        $data['notes']
+        $data['notes'],
+        $data['order_id'] ?? null,
+        $data['quantity'] ?? 1,
+        $data['unit_price'] ?? 0
     ]);
 
     $equipmentId = (int) $pdo->lastInsertId();
 
     // Create initial status history entry
     addStatusHistory($equipmentId, $data['status'], getCurrentUser()['id'], 'Initial status');
+
+    // Update order total if assigned to an order
+    if (!empty($data['order_id'])) {
+        updateOrderTotal($data['order_id']);
+    }
 
     return $equipmentId;
 }
@@ -163,20 +183,22 @@ function createEquipment(array $data): int {
 function updateEquipment(int $id, array $data): bool {
     $pdo = db();
 
-    // Get current equipment to check for status change
+    // Get current equipment to check for status change and order changes
     $current = getEquipmentById($id);
 
     $stmt = $pdo->prepare("
         UPDATE equipment SET
-        brand = ?, model = ?, serial_number = ?, end_client_id = ?, end_client_user = ?,
+        brand = ?, model = ?, specs = ?, serial_number = ?, end_client_id = ?, end_client_user = ?,
         deliver_to = ?, arrival_date = ?, estimated_delivery_date = ?, actual_delivery_date = ?,
-        installer_name = ?, status = ?, notes = ?, updated_at = NOW()
+        installer_name = ?, status = ?, notes = ?, order_id = ?, quantity = ?, unit_price = ?,
+        updated_at = NOW()
         WHERE id = ?
     ");
 
     $result = $stmt->execute([
         $data['brand'],
         $data['model'],
+        $data['specs'] ?? '',
         $data['serial_number'],
         $data['end_client_id'] ?: null,
         $data['end_client_user'],
@@ -187,12 +209,28 @@ function updateEquipment(int $id, array $data): bool {
         $data['installer_name'] ?: DEFAULT_INSTALLER,
         $data['status'],
         $data['notes'],
+        $data['order_id'] ?? null,
+        $data['quantity'] ?? 1,
+        $data['unit_price'] ?? 0,
         $id
     ]);
 
     // If status changed, add to history
     if ($current && $current['status'] !== $data['status']) {
         addStatusHistory($id, $data['status'], getCurrentUser()['id'], $data['status_note'] ?? 'Status updated');
+    }
+
+    // Update order totals if order changed
+    if ($result) {
+        $oldOrderId = $current['order_id'] ?? null;
+        $newOrderId = $data['order_id'] ?? null;
+
+        if ($oldOrderId && $oldOrderId != $newOrderId) {
+            updateOrderTotal($oldOrderId);
+        }
+        if ($newOrderId) {
+            updateOrderTotal($newOrderId);
+        }
     }
 
     return $result;
@@ -406,4 +444,314 @@ function redirectWithMessage(string $url, string $type, string $message): void {
     setFlashMessage($type, $message);
     header("Location: $url");
     exit;
+}
+
+// ============================================================
+// ORDER MANAGEMENT FUNCTIONS
+// ============================================================
+
+/**
+ * Generate unique order number in format BG-XXX-YYYY
+ */
+function generateOrderNumber(): string {
+    $pdo = db();
+    $year = date('Y');
+
+    // Get the last order number for this year
+    $stmt = $pdo->prepare("
+        SELECT order_number FROM orders
+        WHERE order_number LIKE ?
+        ORDER BY id DESC LIMIT 1
+    ");
+    $stmt->execute(['BG-%-' . $year]);
+    $lastOrder = $stmt->fetchColumn();
+
+    if ($lastOrder) {
+        // Extract the sequence number
+        preg_match('/BG-(\d+)-\d+/', $lastOrder, $matches);
+        $sequence = isset($matches[1]) ? (int)$matches[1] + 1 : 1;
+    } else {
+        $sequence = 1;
+    }
+
+    return sprintf('BG-%03d-%s', $sequence, $year);
+}
+
+/**
+ * Get all orders
+ */
+function getAllOrders(string $status = null): array {
+    $pdo = db();
+
+    $sql = "SELECT o.*,
+            (SELECT COUNT(*) FROM equipment WHERE order_id = o.id) as item_count
+            FROM orders o";
+
+    if ($status) {
+        $sql .= " WHERE o.status = ?";
+        $stmt = $pdo->prepare($sql . " ORDER BY o.created_at DESC");
+        $stmt->execute([$status]);
+    } else {
+        $stmt = $pdo->query($sql . " ORDER BY o.created_at DESC");
+    }
+
+    return $stmt->fetchAll();
+}
+
+/**
+ * Get order by ID
+ */
+function getOrderById(int $id): ?array {
+    $pdo = db();
+    $stmt = $pdo->prepare("SELECT * FROM orders WHERE id = ?");
+    $stmt->execute([$id]);
+    return $stmt->fetch() ?: null;
+}
+
+/**
+ * Get equipment for a specific order
+ */
+function getOrderEquipment(int $orderId): array {
+    $pdo = db();
+    $stmt = $pdo->prepare("
+        SELECT e.*, ec.company_name
+        FROM equipment e
+        LEFT JOIN end_clients ec ON e.end_client_id = ec.id
+        WHERE e.order_id = ?
+        ORDER BY e.id ASC
+    ");
+    $stmt->execute([$orderId]);
+    return $stmt->fetchAll();
+}
+
+/**
+ * Calculate order total from equipment
+ */
+function calculateOrderTotal(int $orderId): float {
+    $pdo = db();
+    $stmt = $pdo->prepare("
+        SELECT SUM(quantity * unit_price) as total
+        FROM equipment
+        WHERE order_id = ?
+    ");
+    $stmt->execute([$orderId]);
+    $result = $stmt->fetchColumn();
+    return $result ? (float)$result : 0.00;
+}
+
+/**
+ * Update order total
+ */
+function updateOrderTotal(int $orderId): bool {
+    $pdo = db();
+    $total = calculateOrderTotal($orderId);
+    $stmt = $pdo->prepare("UPDATE orders SET total = ? WHERE id = ?");
+    return $stmt->execute([$total, $orderId]);
+}
+
+/**
+ * Create new order
+ */
+function createOrder(array $data): int {
+    $pdo = db();
+
+    $stmt = $pdo->prepare("
+        INSERT INTO orders (order_number, order_date, description, payment_terms, commercial_terms, warranty_info)
+        VALUES (?, ?, ?, ?, ?, ?)
+    ");
+
+    $stmt->execute([
+        $data['order_number'],
+        $data['order_date'],
+        $data['description'] ?? '',
+        $data['payment_terms'] ?? '',
+        $data['commercial_terms'] ?? '',
+        $data['warranty_info'] ?? ''
+    ]);
+
+    return (int) $pdo->lastInsertId();
+}
+
+/**
+ * Update order
+ */
+function updateOrder(int $id, array $data): bool {
+    $pdo = db();
+
+    $stmt = $pdo->prepare("
+        UPDATE orders SET
+        order_date = ?, description = ?, payment_terms = ?,
+        commercial_terms = ?, warranty_info = ?, updated_at = NOW()
+        WHERE id = ? AND status = 'OPEN'
+    ");
+
+    return $stmt->execute([
+        $data['order_date'],
+        $data['description'] ?? '',
+        $data['payment_terms'] ?? '',
+        $data['commercial_terms'] ?? '',
+        $data['warranty_info'] ?? '',
+        $id
+    ]);
+}
+
+/**
+ * Delete order (only if OPEN and no equipment)
+ */
+function deleteOrder(int $id): bool {
+    $pdo = db();
+
+    // Check if order is open and has no equipment
+    $order = getOrderById($id);
+    if (!$order || $order['status'] !== 'OPEN') {
+        return false;
+    }
+
+    $equipment = getOrderEquipment($id);
+    if (!empty($equipment)) {
+        return false;
+    }
+
+    $stmt = $pdo->prepare("DELETE FROM orders WHERE id = ?");
+    return $stmt->execute([$id]);
+}
+
+/**
+ * Check if order can be closed
+ */
+function canCloseOrder(int $orderId): array {
+    $errors = [];
+    $order = getOrderById($orderId);
+
+    if (!$order) {
+        $errors[] = 'Order not found.';
+        return $errors;
+    }
+
+    if ($order['status'] === 'CLOSED') {
+        $errors[] = 'Order is already closed.';
+        return $errors;
+    }
+
+    $equipment = getOrderEquipment($orderId);
+
+    if (empty($equipment)) {
+        $errors[] = 'Order must have at least one equipment item.';
+    }
+
+    foreach ($equipment as $item) {
+        if ($item['unit_price'] <= 0) {
+            $errors[] = "Equipment '{$item['brand']} {$item['model']}' must have a price greater than 0.";
+        }
+    }
+
+    return $errors;
+}
+
+/**
+ * Close order and mark invoice as generated
+ */
+function closeOrder(int $orderId): bool {
+    $pdo = db();
+
+    // Update total first
+    updateOrderTotal($orderId);
+
+    $stmt = $pdo->prepare("
+        UPDATE orders SET
+        status = 'CLOSED',
+        invoice_generated = 1,
+        updated_at = NOW()
+        WHERE id = ? AND status = 'OPEN'
+    ");
+
+    return $stmt->execute([$orderId]);
+}
+
+/**
+ * Mark invoice as sent
+ */
+function markInvoiceSent(int $orderId): bool {
+    $pdo = db();
+    $stmt = $pdo->prepare("
+        UPDATE orders SET invoice_sent_at = NOW()
+        WHERE id = ?
+    ");
+    return $stmt->execute([$orderId]);
+}
+
+/**
+ * Assign equipment to order
+ */
+function assignEquipmentToOrder(int $equipmentId, ?int $orderId, int $quantity = 1, float $unitPrice = 0.00): bool {
+    $pdo = db();
+    $stmt = $pdo->prepare("
+        UPDATE equipment SET
+        order_id = ?, quantity = ?, unit_price = ?, updated_at = NOW()
+        WHERE id = ?
+    ");
+    $result = $stmt->execute([$orderId, $quantity, $unitPrice, $equipmentId]);
+
+    // Update order total if assigned to an order
+    if ($result && $orderId) {
+        updateOrderTotal($orderId);
+    }
+
+    return $result;
+}
+
+/**
+ * Get all open orders for dropdown
+ */
+function getOpenOrders(): array {
+    $pdo = db();
+    $stmt = $pdo->query("SELECT id, order_number, order_date, description FROM orders WHERE status = 'OPEN' ORDER BY order_date DESC");
+    return $stmt->fetchAll();
+}
+
+/**
+ * Get order status badge HTML
+ */
+function getOrderStatusBadge(string $status): string {
+    $config = [
+        'OPEN' => ['label' => 'Open', 'color' => '#FFFFFF', 'bg' => '#3B82F6'],
+        'CLOSED' => ['label' => 'Closed', 'color' => '#FFFFFF', 'bg' => '#10B981']
+    ];
+
+    if (!isset($config[$status])) {
+        return '<span class="status-badge">' . sanitize($status) . '</span>';
+    }
+
+    $c = $config[$status];
+    return sprintf(
+        '<span class="status-badge" style="background-color: %s; color: %s;">%s</span>',
+        $c['bg'],
+        $c['color'],
+        $c['label']
+    );
+}
+
+/**
+ * Get order statistics for dashboard
+ */
+function getOrderStats(): array {
+    $pdo = db();
+    $stats = [];
+
+    // Count open orders
+    $stmt = $pdo->query("SELECT COUNT(*) FROM orders WHERE status = 'OPEN'");
+    $stats['open_orders'] = $stmt->fetchColumn();
+
+    // Total revenue from closed orders
+    $stmt = $pdo->query("SELECT COALESCE(SUM(total), 0) FROM orders WHERE status = 'CLOSED'");
+    $stats['total_revenue'] = (float) $stmt->fetchColumn();
+
+    return $stats;
+}
+
+/**
+ * Format currency for display
+ */
+function formatCurrency(float $amount): string {
+    return '$' . number_format($amount, 2);
 }

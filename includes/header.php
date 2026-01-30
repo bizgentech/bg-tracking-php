@@ -52,6 +52,11 @@ $currentDir = basename(dirname($_SERVER['PHP_SELF']));
                         </a>
                     </li>
                     <li>
+                        <a href="/admin/orders.php" class="<?= in_array($currentPage, ['orders', 'order-add', 'order-edit']) ? 'active' : '' ?>">
+                            Orders
+                        </a>
+                    </li>
+                    <li>
                         <a href="/admin/end-clients.php" class="<?= $currentPage === 'end-clients' ? 'active' : '' ?>">
                             End Clients
                         </a>

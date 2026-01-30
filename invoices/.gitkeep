@@ -1,0 +1,2 @@
+# This directory stores generated invoice PDF files
+# The .gitkeep file ensures the directory is tracked in git

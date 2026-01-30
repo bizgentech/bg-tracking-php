@@ -20,8 +20,11 @@ if (isset($_GET['delete']) && isset($_GET['csrf'])) {
     }
 }
 
+// Get filter
+$orderFilter = isset($_GET['order_filter']) && in_array($_GET['order_filter'], ['unassigned', 'in_order']) ? $_GET['order_filter'] : null;
+
 // Get all equipment
-$equipment = getAllEquipment();
+$equipment = getAllEquipment('created_at', 'DESC', $orderFilter);
 $statuses = EQUIPMENT_STATUSES;
 ?>
 
@@ -39,11 +42,16 @@ $statuses = EQUIPMENT_STATUSES;
     <div class="card-header">
         <h2 class="card-title">All Equipment (<?= count($equipment) ?>)</h2>
         <div class="d-flex gap-1">
+            <select id="orderFilter" class="form-control" style="width: 150px;" onchange="filterByOrder()">
+                <option value="">All</option>
+                <option value="unassigned" <?= $orderFilter === 'unassigned' ? 'selected' : '' ?>>Unassigned</option>
+                <option value="in_order" <?= $orderFilter === 'in_order' ? 'selected' : '' ?>>In Order</option>
+            </select>
             <input type="text"
                    id="searchInput"
                    class="form-control"
                    placeholder="Search equipment..."
-                   style="width: 250px;"
+                   style="width: 200px;"
                    onkeyup="filterTable('searchInput', 'equipmentTable')">
         </div>
     </div>
@@ -56,16 +64,17 @@ $statuses = EQUIPMENT_STATUSES;
                     <th>Brand/Model</th>
                     <th>Serial Number</th>
                     <th>End Client</th>
-                    <th>Deliver To</th>
+                    <th>Order #</th>
+                    <th>Qty</th>
+                    <th>Price</th>
                     <th>Status</th>
-                    <th>Arrival Date</th>
                     <th>Actions</th>
                 </tr>
             </thead>
             <tbody>
                 <?php if (empty($equipment)): ?>
                 <tr>
-                    <td colspan="8">
+                    <td colspan="9">
                         <div class="empty-state">
                             <div class="empty-state-icon">&#128230;</div>
                             <h3>No Equipment Found</h3>
@@ -89,9 +98,16 @@ $statuses = EQUIPMENT_STATUSES;
                             <br><span class="text-muted"><?= sanitize($item['end_client_user']) ?></span>
                             <?php endif; ?>
                         </td>
-                        <td><?= sanitize($item['deliver_to'] ?? '-') ?></td>
+                        <td>
+                            <?php if ($item['order_number']): ?>
+                            <a href="/admin/order-edit.php?id=<?= $item['order_id'] ?>"><?= sanitize($item['order_number']) ?></a>
+                            <?php else: ?>
+                            <span class="text-muted">-</span>
+                            <?php endif; ?>
+                        </td>
+                        <td><?= (int) $item['quantity'] ?></td>
+                        <td><?= $item['unit_price'] > 0 ? formatCurrency($item['unit_price']) : '-' ?></td>
                         <td><?= getStatusBadge($item['status']) ?></td>
-                        <td><?= formatDate($item['arrival_date']) ?></td>
                         <td>
                             <div class="table-actions">
                                 <a href="/admin/equipment-edit.php?id=<?= $item['id'] ?>"
@@ -116,6 +132,17 @@ $statuses = EQUIPMENT_STATUSES;
 document.addEventListener('DOMContentLoaded', function() {
     filterTable('searchInput', 'equipmentTable');
 });
+
+function filterByOrder() {
+    const filter = document.getElementById('orderFilter').value;
+    const url = new URL(window.location.href);
+    if (filter) {
+        url.searchParams.set('order_filter', filter);
+    } else {
+        url.searchParams.delete('order_filter');
+    }
+    window.location.href = url.toString();
+}
 </script>
 
 <?php require_once __DIR__ . '/../includes/footer.php'; ?>

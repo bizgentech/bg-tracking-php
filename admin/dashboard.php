@@ -10,6 +10,7 @@ requireAdmin();
 
 // Get dashboard statistics
 $stats = getDashboardStats();
+$orderStats = getOrderStats();
 $statuses = EQUIPMENT_STATUSES;
 ?>
 
@@ -32,6 +33,21 @@ $statuses = EQUIPMENT_STATUSES;
         <div class="stat-label">Delivered</div>
     </div>
 
+    <div class="stat-card" style="cursor: pointer;" onclick="window.location='/admin/orders.php?status=OPEN'">
+        <div class="stat-card-icon yellow">&#128203;</div>
+        <div class="stat-value"><?= $orderStats['open_orders'] ?></div>
+        <div class="stat-label">Open Orders</div>
+    </div>
+
+    <div class="stat-card">
+        <div class="stat-card-icon purple">&#128176;</div>
+        <div class="stat-value"><?= formatCurrency($orderStats['total_revenue']) ?></div>
+        <div class="stat-label">Total Revenue</div>
+    </div>
+</div>
+
+<!-- Secondary Stats -->
+<div class="stats-grid mb-3">
     <div class="stat-card">
         <div class="stat-card-icon yellow">&#128295;</div>
         <div class="stat-value"><?= $stats['by_status']['INSTALLING'] ?? 0 ?></div>

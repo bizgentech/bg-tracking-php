@@ -912,6 +912,46 @@ textarea.form-control {
     }
 }
 
+/* Order Styles */
+.order-layout {
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+}
+
+.order-total {
+    font-size: 16px;
+    color: var(--color-navy);
+}
+
+.total-row td {
+    background: var(--color-bg) !important;
+    border-top: 2px solid var(--color-border);
+}
+
+.total-row td strong {
+    font-size: 15px;
+}
+
+/* Invoice Badge */
+.invoice-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 12px;
+    background: var(--color-success-bg);
+    color: var(--color-success);
+    border-radius: var(--radius);
+    font-size: 12px;
+    font-weight: 500;
+}
+
+/* Clickable stat cards */
+.stat-card[style*="cursor: pointer"]:hover {
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-md);
+}
+
 /* Print Styles */
 @media print {
     .navbar,
