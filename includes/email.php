@@ -25,7 +25,9 @@ function sendInvoiceEmail(int $orderId): array {
     // Email recipients
     $recipients = [
         'claudia@positiveoutput.com',
-        'accounting@positiveoutput.com'
+        'accounting@positiveoutput.com',
+        'aferrer@bgtecnologies.com',
+        'jvega@bgtecnologies.com'
     ];
 
     // Email subject
@@ -71,10 +73,16 @@ EMAIL;
             'invoice_' . $order['order_number'] . '.pdf'
         );
 
+        // Add recipient count to result
+        $result['recipient_count'] = count($recipients);
+
+        // Log email sending
+        error_log("Invoice email for order {$order['order_number']} sent to " . count($recipients) . " recipients");
+
         return $result;
     } catch (Exception $e) {
         error_log("Email send error: " . $e->getMessage());
-        return ['success' => false, 'error' => $e->getMessage()];
+        return ['success' => false, 'error' => $e->getMessage(), 'recipient_count' => 0];
     }
 }
 

@@ -80,7 +80,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !$isLocked) {
 
                             if ($emailResult['success']) {
                                 markInvoiceSent($orderId);
-                                redirectWithMessage('/admin/order-edit.php?id=' . $orderId, 'success', 'Order closed. Invoice generated and sent successfully.');
+                                $recipientCount = $emailResult['recipient_count'] ?? 4;
+                                redirectWithMessage('/admin/order-edit.php?id=' . $orderId, 'success', "Order closed and invoice sent to {$recipientCount} recipients.");
                             } else {
                                 redirectWithMessage('/admin/order-edit.php?id=' . $orderId, 'warning', 'Order closed. Invoice generated but email failed: ' . $emailResult['error']);
                             }
@@ -285,45 +286,85 @@ $orderTotal = calculateOrderTotal($orderId);
         </div>
     </div>
 
-    <!-- Close Order Section -->
-    <?php if (!$isLocked): ?>
+    <!-- Invoice Actions Section -->
     <div class="card">
         <div class="card-header">
-            <h2 class="card-title">Close Order & Send Invoice</h2>
+            <h2 class="card-title">Invoice Actions</h2>
         </div>
         <div class="card-body">
-            <?php
-            $closeErrors = canCloseOrder($orderId);
-            if (!empty($closeErrors)):
-            ?>
-            <div class="alert alert-warning mb-2">
-                <strong>Cannot close order yet:</strong>
-                <ul style="margin: 8px 0 0 0; padding-left: 20px;">
-                    <?php foreach ($closeErrors as $err): ?>
-                    <li><?= sanitize($err) ?></li>
-                    <?php endforeach; ?>
-                </ul>
-            </div>
+            <?php if ($isLocked): ?>
+                <!-- Closed Order: Show download option -->
+                <div class="invoice-status-info">
+                    <p class="text-success" style="margin-bottom: 16px;">
+                        <strong>Order is closed.</strong>
+                        <?php if ($order['invoice_sent_at']): ?>
+                        Invoice was sent on <?= formatDateTime($order['invoice_sent_at']) ?>.
+                        <?php endif; ?>
+                    </p>
+                    <a href="/admin/order-download-invoice.php?id=<?= $orderId ?>"
+                       class="btn btn-primary">
+                        &#128229; Download Invoice
+                    </a>
+                </div>
             <?php else: ?>
-            <p>Closing this order will:</p>
-            <ul style="margin: 8px 0; padding-left: 20px;">
-                <li>Generate a PDF invoice</li>
-                <li>Send the invoice to Positive Output accounting</li>
-                <li>Lock the order from further editing</li>
-            </ul>
-            <form method="POST" action="">
-                <?= csrfField() ?>
-                <input type="hidden" name="action" value="close">
-                <button type="submit"
-                        class="btn btn-success"
-                        data-confirm="Are you sure you want to close this order and send the invoice? This action cannot be undone.">
-                    Close Order & Send Invoice
-                </button>
-            </form>
+                <!-- Open Order: Show preview and close options -->
+                <?php
+                $closeErrors = canCloseOrder($orderId);
+                $hasEquipment = !empty($equipment);
+                ?>
+
+                <div class="invoice-actions-grid">
+                    <!-- Download Preview Button -->
+                    <div class="invoice-action-item">
+                        <h4>Preview Invoice</h4>
+                        <p class="text-muted">Download a preview of the invoice without closing the order or sending emails.</p>
+                        <?php if ($hasEquipment): ?>
+                        <a href="/admin/order-download-invoice.php?id=<?= $orderId ?>"
+                           class="btn btn-primary">
+                            &#128229; Download Invoice Preview
+                        </a>
+                        <?php else: ?>
+                        <button class="btn btn-primary" disabled>
+                            &#128229; Download Invoice Preview
+                        </button>
+                        <p class="text-muted" style="margin-top: 8px; font-size: 12px;">Add equipment to enable preview.</p>
+                        <?php endif; ?>
+                    </div>
+
+                    <!-- Close & Send Button -->
+                    <div class="invoice-action-item">
+                        <h4>Close Order & Send Invoice</h4>
+                        <?php if (!empty($closeErrors)): ?>
+                        <div class="alert alert-warning mb-2" style="margin-top: 8px;">
+                            <strong>Cannot close order yet:</strong>
+                            <ul style="margin: 8px 0 0 0; padding-left: 20px;">
+                                <?php foreach ($closeErrors as $err): ?>
+                                <li><?= sanitize($err) ?></li>
+                                <?php endforeach; ?>
+                            </ul>
+                        </div>
+                        <?php else: ?>
+                        <p class="text-muted">This will:</p>
+                        <ul class="text-muted" style="margin: 8px 0 16px 0; padding-left: 20px; font-size: 13px;">
+                            <li>Generate the final PDF invoice</li>
+                            <li>Send to 4 recipients (PO accounting + BG team)</li>
+                            <li>Lock the order from further editing</li>
+                        </ul>
+                        <form method="POST" action="" style="display: inline;">
+                            <?= csrfField() ?>
+                            <input type="hidden" name="action" value="close">
+                            <button type="submit"
+                                    class="btn btn-success"
+                                    data-confirm="Are you sure you want to close this order and send the invoice to 4 recipients? This action cannot be undone.">
+                                &#9993; Close Order & Send Invoice
+                            </button>
+                        </form>
+                        <?php endif; ?>
+                    </div>
+                </div>
             <?php endif; ?>
         </div>
     </div>
-    <?php endif; ?>
 </div>
 
 <style>
@@ -337,6 +378,31 @@ $orderTotal = calculateOrderTotal($orderId);
 }
 .text-primary {
     color: var(--color-primary);
+}
+.text-success {
+    color: var(--color-success);
+}
+.invoice-actions-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 24px;
+}
+.invoice-action-item {
+    padding: 20px;
+    background: var(--color-bg);
+    border-radius: var(--radius);
+    border: 1px solid var(--color-border);
+}
+.invoice-action-item h4 {
+    margin: 0 0 8px 0;
+    color: var(--color-navy);
+    font-size: 15px;
+}
+.invoice-status-info {
+    padding: 16px;
+    background: var(--color-success-bg);
+    border-radius: var(--radius);
+    border: 1px solid #A7F3D0;
 }
 </style>
 
